@@ -43,7 +43,7 @@ tr:hover td{background:#1c2128}
 .ind-chart-title{font-size:.8rem;font-weight:600;color:#f0f6fc;margin-bottom:8px}
 .ind-chart-container{position:relative;height:180px}
 .legend-wrap{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;font-size:.73rem}
-.legend-item{display:flex;align-items:center;gap:5px;color:#8b949e}
+.legend-item{display:flex;align-items:center;gap:5px;color:#8b949e;cursor:pointer;user-select:none;border-radius:4px;padding:2px 5px;transition:opacity .2s}.legend-item:hover{color:#e1e4e8}.legend-item.hidden-line{opacity:.35}.legend-item.hidden-line .legend-dot{opacity:.3}.legend-item.hidden-line span:last-child{text-decoration:line-through}
 .legend-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
 </style>
 </head>
@@ -251,12 +251,42 @@ function getTickInterval(n) {
   return 180;
 }
 
+// Track hidden datasets per tab
+const hiddenDatasets = {};
+
+function toggleLine(el, tab, ci) {
+  const chart = combinedCharts[tab];
+  if (!chart) return;
+  const meta = chart.getDatasetMeta(ci);
+  meta.hidden = !meta.hidden;
+  chart.update();
+  el.classList.toggle('hidden-line', meta.hidden);
+  if (!hiddenDatasets[tab]) hiddenDatasets[tab] = {};
+  hiddenDatasets[tab][ci] = meta.hidden;
+}
+
+function restoreHiddenState(tab) {
+  if (!hiddenDatasets[tab]) return;
+  const chart = combinedCharts[tab];
+  if (!chart) return;
+  const leg = document.getElementById('leg-'+tab);
+  Object.entries(hiddenDatasets[tab]).forEach(([ci, hidden]) => {
+    if (hidden) {
+      chart.getDatasetMeta(Number(ci)).hidden = true;
+      const el = leg?.querySelectorAll('.legend-item')[ci];
+      if (el) el.classList.add('hidden-line');
+    }
+  });
+  chart.update();
+}
+
 function renderTab(tab) {
   const indices = TABS[tab];
   const rows = RAW.rows;
   const filtRows = filterRows(rows, currentTF);
   
   renderCombined(tab, indices, filtRows);
+  restoreHiddenState(tab);
   renderPerfTable(tab, indices, rows, filtRows);
   renderIndividual(tab, indices, filtRows);
 }
@@ -328,7 +358,7 @@ function renderCombined(tab, indices, filtRows) {
   // Legend
   const leg = document.getElementById('leg-'+tab);
   leg.innerHTML = indices.map((col, ci) =>
-    `<span class="legend-item"><span class="legend-dot" style="background:${COLORS[ci%COLORS.length]}"></span>${RAW.names[col]}</span>`
+    `<span class="legend-item" data-tab="${tab}" data-ci="${ci}" onclick="toggleLine(this,'${tab}',${ci})"><span class="legend-dot" style="background:${COLORS[ci%COLORS.length]}"></span><span>${RAW.names[col]}</span></span>`
   ).join('');
 }
 
