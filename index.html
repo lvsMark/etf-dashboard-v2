@@ -40,7 +40,12 @@ tr:hover td{background:#1c2128}
 .na{color:#484f58}
 .ind-charts-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;margin-top:8px}
 .ind-chart-card{background:#161b22;border:1px solid #21262d;border-radius:8px;padding:14px}
-.ind-chart-title{font-size:.8rem;font-weight:600;color:#f0f6fc;margin-bottom:8px}
+.ind-chart-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:6px}
+.ind-chart-title{font-size:.8rem;font-weight:600;color:#f0f6fc;white-space:nowrap}
+.ind-tf-group{display:flex;gap:2px;flex-wrap:wrap;justify-content:flex-end}
+.ind-tf-btn{padding:2px 5px;background:#21262d;border:1px solid #30363d;border-radius:4px;color:#6e7681;cursor:pointer;font-size:.68rem;font-weight:500;transition:all .15s;line-height:1.4}
+.ind-tf-btn:hover{background:#30363d;color:#e1e4e8}
+.ind-tf-btn.active{background:#1f6feb;border-color:#388bfd;color:#fff}
 .ind-chart-container{position:relative;height:180px}
 .legend-wrap{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;font-size:.73rem}
 .legend-item{display:flex;align-items:center;gap:5px;color:#8b949e;cursor:pointer;user-select:none;border-radius:4px;padding:2px 5px;transition:opacity .2s}.legend-item:hover{color:#e1e4e8}.legend-item.hidden-line{opacity:.35}.legend-item.hidden-line .legend-dot{opacity:.3}.legend-item.hidden-line span:last-child{text-decoration:line-through}
@@ -454,6 +459,55 @@ function sortTable(tab, col) {
   renderPerfTable(tab, indices, rows, filtRows);
 }
 
+const indChartTF = {};
+const IND_TFS = ['1W','1M','3M','6M','YTD','1Y','3Y','7Y'];
+
+function setIndTF(tab, col, ci, tf, btn) {
+  if (!indChartTF[tab]) indChartTF[tab] = {};
+  indChartTF[tab][ci] = tf;
+  const card = btn.closest('.ind-chart-card');
+  card.querySelectorAll('.ind-tf-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderSingleIndChart(tab, col, ci, tf);
+}
+
+function renderSingleIndChart(tab, col, ci, tf) {
+  const rows = RAW.rows;
+  const filtRows = filterRows(rows, tf);
+  const baseVal = getValidBase(filtRows, col);
+  const data = applyScale(filtRows, col, currentScale, baseVal);
+  const labels = filtRows.map(r => r[0]);
+  const color = COLORS[ci % COLORS.length];
+  const canvasId = `ic-${tab}-${ci}`;
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (indCharts[tab] && indCharts[tab][ci]) {
+    indCharts[tab][ci].destroy();
+  }
+  if (!indCharts[tab]) indCharts[tab] = {};
+  const grad = ctx.createLinearGradient(0, 0, 0, 180);
+  grad.addColorStop(0, color + '33');
+  grad.addColorStop(1, color + '00');
+  indCharts[tab][ci] = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets: [{ label: RAW.names[col], data, borderColor: color, backgroundColor: grad, borderWidth: 1.5, pointRadius: 0, tension: 0.1, fill: true, spanGaps: false }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { backgroundColor: '#1c2128', borderColor: '#30363d', borderWidth: 1, titleColor: '#8b949e', bodyColor: '#e1e4e8',
+          callbacks: { label: ctx => ` ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(currentScale==='rebase'?2:4) : 'N/A'}` }
+        }
+      },
+      scales: {
+        x: { ticks: { minRotation: 0, maxRotation: 45, autoSkip: true, maxTicksLimit: 6, color: '#6e7681', font: { size: 9 }, callback: function(val, idx) { return formatDate(labels[idx]); } }, grid: { color: '#1c2128' } },
+        y: { ticks: { color: '#6e7681', font: { size: 9 }, maxTicksLimit: 5 }, grid: { color: '#1c2128' } }
+      }
+    }
+  });
+}
+
 function renderIndividual(tab, indices, filtRows) {
   const container = document.getElementById('ic-'+tab);
   
@@ -464,79 +518,24 @@ function renderIndividual(tab, indices, filtRows) {
   indCharts[tab] = {};
   
   // Rebuild DOM
-  container.innerHTML = indices.map((col, ci) => `
-    <div class="ind-chart-card">
-      <div class="ind-chart-title">${RAW.names[col]}</div>
+  container.innerHTML = indices.map((col, ci) => {
+    const activeTF = (indChartTF[tab] && indChartTF[tab][ci]) ? indChartTF[tab][ci] : currentTF;
+    const tfBtns = IND_TFS.map(tf =>
+      `<button class="ind-tf-btn${tf===activeTF?' active':''}" onclick="setIndTF('${tab}',${col},${ci},'${tf}',this)">${tf}</button>`
+    ).join('');
+    return `<div class="ind-chart-card">
+      <div class="ind-chart-header">
+        <div class="ind-chart-title">${RAW.names[col]}</div>
+        <div class="ind-tf-group">${tfBtns}</div>
+      </div>
       <div class="ind-chart-container"><canvas id="ic-${tab}-${ci}"></canvas></div>
-    </div>
-  `).join('');
-  
-  // Render each chart
+    </div>`;
+  }).join('');
+
+  // Render each chart using its own TF
   indices.forEach((col, ci) => {
-    const ctx = document.getElementById(`ic-${tab}-${ci}`).getContext('2d');
-    const baseVal = getValidBase(filtRows, col);
-    const data = applyScale(filtRows, col, currentScale, baseVal);
-    const labels = filtRows.map(r => r[0]);
-    const color = COLORS[ci % COLORS.length];
-    
-    // Gradient fill
-    const grad = ctx.createLinearGradient(0, 0, 0, 180);
-    grad.addColorStop(0, color + '33');
-    grad.addColorStop(1, color + '00');
-    
-    indCharts[tab][ci] = new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels,
-        datasets: [{
-          label: RAW.names[col],
-          data,
-          borderColor: color,
-          backgroundColor: grad,
-          borderWidth: 1.5,
-          pointRadius: 0,
-          tension: 0.1,
-          fill: true,
-          spanGaps: false
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            backgroundColor: '#1c2128',
-            borderColor: '#30363d',
-            borderWidth: 1,
-            titleColor: '#8b949e',
-            bodyColor: '#e1e4e8',
-            callbacks: {
-              label: ctx => ` ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(currentScale==='rebase'?2:4) : 'N/A'}`
-            }
-          }
-        },
-        scales: {
-          x: {
-            ticks: {
-              minRotation: 0,
-              maxRotation: 45,
-              autoSkip: true,
-              maxTicksLimit: 6,
-              color: '#6e7681',
-              font: { size: 9 },
-              callback: function(val, idx) { return formatDate(labels[idx]); }
-            },
-            grid: { color: '#1c2128' }
-          },
-          y: {
-            ticks: { color: '#6e7681', font: { size: 9 }, maxTicksLimit: 5 },
-            grid: { color: '#1c2128' }
-          }
-        }
-      }
-    });
+    const tf = (indChartTF[tab] && indChartTF[tab][ci]) ? indChartTF[tab][ci] : currentTF;
+    renderSingleIndChart(tab, col, ci, tf);
   });
 }
 
